@@ -21,13 +21,16 @@ public class TurretEncoder {
     private double servoDegFromHome;   // grados de servo acumulados, sin invertir
     private double lastRawDeg;
     private double voltage;
+    private double initCorrectionDeg;
 
     /**
      * @param homeVoltageConfig voltaje medido en home, o negativo si no se ha medido
      * @param hintTurretDeg     ángulo de torreta que se espera tener ahora
+     * @param trustHint         true: el ángulo inicial ES la pista (la torreta arranca donde se
+     *                          espera) y el voltaje de home solo sirve para medir cuánto se recorrió
      */
     public TurretEncoder(AnalogInput input, boolean reversed, double vMin, double vMax,
-                         double homeVoltageConfig, double hintTurretDeg) {
+                         double homeVoltageConfig, double hintTurretDeg, boolean trustHint) {
         this.input = input;
         this.reversed = reversed;
         this.vMin = vMin;
@@ -35,15 +38,30 @@ public class TurretEncoder {
         voltage = input.getVoltage();
         double raw = rawDeg(voltage);
         double hintServoDeg = sign() * hintTurretDeg * TurretConfig.GEAR_RATIO;
-        if (homeVoltageConfig < 0) {
-            // Sin home medido: se confía en la pista
-            servoDegFromHome = hintServoDeg;
-        } else {
+        double calibratedServoDeg = hintServoDeg;
+        if (homeVoltageConfig >= 0) {
             double relative = MathUtil.wrap180(raw - rawDeg(homeVoltageConfig));
             long turns = Math.round((hintServoDeg - relative) / 360.0);
-            servoDegFromHome = relative + 360.0 * turns;
+            calibratedServoDeg = relative + 360.0 * turns;
         }
+        // Sin home medido, o si se pide confiar en la pista: se empieza exactamente en la pista
+        servoDegFromHome = (trustHint || homeVoltageConfig < 0) ? hintServoDeg : calibratedServoDeg;
+        initCorrectionDeg = sign() * (hintServoDeg - calibratedServoDeg) / TurretConfig.GEAR_RATIO;
         lastRawDeg = raw;
+    }
+
+    /**
+     * Grados de torreta entre la pista y lo que decía la calibración al iniciar.
+     * Cerca de 0 = todo en orden. Grande = la torreta no estaba en home, o el engrane se recorrió.
+     */
+    public double initCorrectionDeg() {
+        return initCorrectionDeg;
+    }
+
+    /** Fija el ángulo actual (grados de torreta desde home) y la corrección con la que se decidió. */
+    public void rebase(double turretDegFromHome, double correctionDeg) {
+        servoDegFromHome = sign() * turretDegFromHome * TurretConfig.GEAR_RATIO;
+        initCorrectionDeg = correctionDeg;
     }
 
     private double sign() {

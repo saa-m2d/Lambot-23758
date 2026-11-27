@@ -68,9 +68,21 @@ public class Drivetrain implements Subsystem {
         driveRobotCentric(forward * cos + left * sin, -forward * sin + left * cos, turn);
     }
 
+    /** false mientras otro controlador (Pedro) maneja los motores: periodic() no escribe nada. */
+    private boolean enabled = true;
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    /** Qué tanto se está pidiendo mover el chasis (0 = quieto). */
+    public double commandMagnitude() {
+        return Math.abs(forward) + Math.abs(left) + Math.abs(turn);
+    }
+
     @Override
     public void periodic() {
-        if (!available) return;
+        if (!available || !enabled) return;
         if (brake != DriveConstants.BRAKE_WHEN_STOPPED) {
             brake = DriveConstants.BRAKE_WHEN_STOPPED;
             for (DcMotorEx motor : new DcMotorEx[]{frontLeft, backLeft, frontRight, backRight}) {

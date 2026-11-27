@@ -95,7 +95,11 @@ instala, se abre directo). El modo se cambia cargando firmware: `Axon_MINI_MK2_S
 ## 5. Torreta: modo continuo con encoder
 
 Home = la torreta apuntando a la **izquierda** del robot (90° antihorario desde el frente).
-Rango con la cadena portacables: **360° antihorario y 40° horario** desde home.
+Ángulo de torreta en pantalla (TeleOp/autónomo): **0° = frente (flower)**, positivo = antihorario visto desde arriba, home = **90°**, rango 65°–450°. El Test 5 muestra también "desde home".
+Rango con la cadena portacables: **360° antihorario y 25° horario** desde home (65° a 450° desde el frente).
+**Siempre dar INIT con la torreta en home**: el TeleOp y el autónomo toman esa posición como 90°
+(`TurretConfig.HOME_AT_INIT`). Si en INIT sale "AVISO torreta", revisar que esté en home; si sí lo está,
+el engrane se recorrió: el partido funciona igual, pero conviene re-medir el home en el Test 5.
 
 Antes de la prueba 5:
 
@@ -209,7 +213,7 @@ Medido el 2026-11-18 y copiado a `RobotMap.java`:
 ## 8. Código de competencia (Fase 2)
 
 Ya está escrito todo: `subsystems/`, `commands/`, `diagnostics/`, `Robot.java`, el TeleOp
-**Furby TeleOp** y los autónomos **Furby Auto ROJO / AZUL**. Los controles están en el comentario
+**Furby TeleOp ROJO / AZUL** (un solo piloto) y los autónomos **Furby Auto ROJO / AZUL**. Los controles están en el comentario
 inicial de `opmodes/teleop/CompetitionTeleOp.java`.
 
 ### Panels (dashboard)

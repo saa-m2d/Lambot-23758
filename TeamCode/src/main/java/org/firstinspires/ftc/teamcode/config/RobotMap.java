@@ -63,8 +63,8 @@ public final class RobotMap {
     public static final String FLOWER_LEFT  = "flowerLeft";   // Swyft speed servo
     public static final String FLOWER_RIGHT = "flowerRight";  // Swyft speed servo
 
-    // Posiciones del tope medidas con "Test 2: Servos" (2026-11-17), con PWM 500-2500 µs.
-    public static final double TOPE_OPEN   = 0.700;   // 1900 µs
+    // Posiciones del tope medidas con "Test 2: Servos" (2026-11-17; abierto re-medido 2026-11-23), PWM 500-2500 µs.
+    public static final double TOPE_OPEN   = 0.725;   // 1950 µs (antes 0.700 / 1900 µs)
     public static final double TOPE_CLOSED = 0.8975;  // 2295 µs
 
     // Posiciones del flower, cada servo medido solo (2026-11-17). Están en espejo: giran al revés.

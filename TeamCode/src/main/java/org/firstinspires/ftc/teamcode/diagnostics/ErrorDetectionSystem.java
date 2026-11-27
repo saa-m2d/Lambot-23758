@@ -97,6 +97,9 @@ public class ErrorDetectionSystem {
         } else {
             pinpointStarting.update(false, 3);
         }
+        if (robot.localization.isFrozen()) {
+            add(Severity.CRITICAL, "Pinpoint congelado (no cambia aunque el robot se mueve): se apunta con la cámara. Revisa el cable I2C.");
+        }
 
         // ---------- Limelight ----------
         if (robot.vision.isAvailable()) {

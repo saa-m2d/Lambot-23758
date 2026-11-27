@@ -19,12 +19,16 @@ import org.firstinspires.ftc.teamcode.config.RobotMap;
  * pico de corriente al acelerar que no es un atasco.
  */
 public class Intake implements Subsystem {
-    public enum Mode { OFF, IN, OUT }
+    /** FEED = empujar pelotas al shooter mientras se dispara (FEED_INTAKE_LEFT/RIGHT_POWER, sin antiatasco). */
+    public enum Mode { OFF, IN, OUT, FEED }
 
     private static class Side {
         final DcMotorEx motor;
+        final boolean isLeft;
         Mode mode = Mode.OFF;
         boolean unjamming;
+        /** Ya hizo un tironcito desde que arrancó: la siguiente espera INTAKE_UNJAM_COOLDOWN_S. */
+        boolean afterUnjam;
         double amps;
         boolean high;
         int unjams;
@@ -33,8 +37,15 @@ public class Intake implements Subsystem {
         /** Desde que arrancó a meter o terminó el último tironcito. */
         final ElapsedTime sinceStart = new ElapsedTime();
 
-        Side(DcMotorEx motor) {
+        Side(DcMotorEx motor, boolean isLeft) {
             this.motor = motor;
+            this.isLeft = isLeft;
+        }
+
+        /** Potencia al meter de este intake. */
+        double inPower() {
+            return MechanismConstants.INTAKE_POWER
+                    * (isLeft ? MechanismConstants.INTAKE_LEFT_SCALE : MechanismConstants.INTAKE_RIGHT_SCALE);
         }
     }
 
@@ -46,8 +57,8 @@ public class Intake implements Subsystem {
         DcMotorEx rightMotor = hardware.get(DcMotorEx.class, RobotMap.INTAKE_RIGHT, "motor Expansion Hub 0");
         setup(leftMotor, RobotMap.INTAKE_LEFT_DIRECTION);
         setup(rightMotor, RobotMap.INTAKE_RIGHT_DIRECTION);
-        left = new Side(leftMotor);
-        right = new Side(rightMotor);
+        left = new Side(leftMotor, true);
+        right = new Side(rightMotor, false);
     }
 
     private static void setup(DcMotorEx motor, DcMotorSimple.Direction direction) {
@@ -76,6 +87,7 @@ public class Intake implements Subsystem {
     private static void setSide(Side side, Mode mode) {
         if (mode != side.mode) {
             side.unjamming = false;
+            side.afterUnjam = false;
             side.sinceStart.reset();   // el arranque no cuenta como atasco
         }
         side.mode = mode;
@@ -92,14 +104,17 @@ public class Intake implements Subsystem {
         double power;
         if (side.mode == Mode.OUT) {
             power = -MechanismConstants.INTAKE_REVERSE_POWER;
+        } else if (side.mode == Mode.FEED) {
+            power = side.isLeft ? MechanismConstants.FEED_INTAKE_LEFT_POWER : MechanismConstants.FEED_INTAKE_RIGHT_POWER;
         } else if (side.mode == Mode.OFF) {
             power = 0;
         } else {
             if (side.unjamming && side.unjamTimer.seconds() > MechanismConstants.INTAKE_UNJAM_S) {
                 side.unjamming = false;
+                side.afterUnjam = true;
                 side.sinceStart.reset();
             }
-            power = side.unjamming ? -MechanismConstants.INTAKE_UNJAM_POWER : MechanismConstants.INTAKE_POWER;
+            power = side.unjamming ? -MechanismConstants.INTAKE_UNJAM_POWER : side.inPower();
         }
         side.motor.setPower(power);
     }
@@ -128,7 +143,8 @@ public class Intake implements Subsystem {
         if (high && !side.high) side.highTimer.reset();
         side.high = high;
         if (side.mode != Mode.IN || side.unjamming) return;
-        if (side.sinceStart.seconds() < MechanismConstants.INTAKE_START_IGNORE_S) return;
+        double wait = side.afterUnjam ? MechanismConstants.INTAKE_UNJAM_COOLDOWN_S : MechanismConstants.INTAKE_START_IGNORE_S;
+        if (side.sinceStart.seconds() < wait) return;
         if (!high || side.highTimer.seconds() < MechanismConstants.INTAKE_JAM_TIME_S) return;
         side.unjamming = true;
         side.unjams++;

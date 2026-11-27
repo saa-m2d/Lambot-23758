@@ -13,6 +13,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.commands.AimAndShoot;
 import org.firstinspires.ftc.teamcode.config.AutoConstants;
+import org.firstinspires.ftc.teamcode.config.DriveConstants;
+import org.firstinspires.ftc.teamcode.subsystems.FlowerMechanism;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.util.Alliance;
@@ -68,7 +70,7 @@ public abstract class BiobuzzAutonomous extends LinearOpMode {
             localizer = Constants.createLocalizer(hardwareMap);
             follower = Constants.createFollower(hardwareMap, localizer);
         }
-        Robot robot = new Robot(hardwareMap, alliance, localizer, follower == null, 0);
+        Robot robot = new Robot(hardwareMap, alliance, localizer, follower == null, DriveConstants.START_TURRET_DEG);
 
         Pose start = pose(red ? AutoConstants.RED_START : AutoConstants.BLUE_START);
         robot.localization.setPose(start);
@@ -79,15 +81,17 @@ public abstract class BiobuzzAutonomous extends LinearOpMode {
             robot.tracker.setPrior(Alliance.Cell.AUDIENCE, audience[0], audience[1]);
         }
         List<Step> steps = follower != null ? fullPlan(red, start) : simplePlan();
-        double driverForward = Math.toRadians(red ? AutoConstants.RED_DRIVER_FORWARD_DEG : AutoConstants.BLUE_DRIVER_FORWARD_DEG);
+        // Frente del robot respecto al piloto según la alianza (DriveConstants)
+        double driverForward = start.heading() - Math.toRadians(DriveConstants.startRotationDeg(alliance));
 
         while (opModeInInit()) {
             robot.readInputs();
             robot.diagnostics.update(robot, 0);
             telemetry.addData("Autónomo", "%s  |  %s", alliance.label, follower != null ? "COMPLETO (Pedro)"
                     : !Constants.FORESIGHT_TUNED ? "SENCILLO: Pedro sin tunear" : "SENCILLO: poses sin configurar");
-            telemetry.addLine("Torreta en la marca de home y robot en la posición de inicio.");
-            robot.addTelemetry(telemetry);
+            telemetry.addLine("Flower lejos del piloto y torreta en home mirando a las CELLS (~90°).");
+            robot.turret.addInitTelemetry(telemetry);
+            robot.addCompactTelemetry(telemetry);
             telemetry.update();
         }
         if (isStopRequested()) {
@@ -101,6 +105,7 @@ public abstract class BiobuzzAutonomous extends LinearOpMode {
         boolean shooting = false;
         int index = 0;
         boolean stepStarted = false;
+        robot.flower.setTarget(FlowerMechanism.Position.UP);   // arriba todo el match
 
         while (opModeIsActive() && matchTimer.seconds() < AutoConstants.AUTO_END_S) {
             if (follower != null) follower.update();
@@ -150,6 +155,8 @@ public abstract class BiobuzzAutonomous extends LinearOpMode {
             }
 
             robot.updateAim(0, spinUp, fire);
+            // Disparando (tope abierto): los intakes empujan a potencia de disparo, también con las precargadas
+            if (robot.aim.isFeeding()) robot.intake.set(Intake.Mode.FEED);
             robot.writeOutputs();
 
             telemetry.addData("Paso", step == null ? "terminado" : (index + 1) + "/" + steps.size() + ": " + step.label);

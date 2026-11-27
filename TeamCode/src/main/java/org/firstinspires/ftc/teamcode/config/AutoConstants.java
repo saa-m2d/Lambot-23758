@@ -21,8 +21,6 @@ public class AutoConstants {
     public static double[] RED_PICKUP_START = {0, 0, 0};
     public static double[] RED_PICKUP_END = {0, 0, 0};
     public static double[] RED_LEAVE = {0, 0, 0};
-    /** Heading (grados) que para los pilotos rojos es "adelante" en el TeleOp. */
-    public static double RED_DRIVER_FORWARD_DEG = 0;
 
     // ---------- Alianza azul ----------
     public static double[] BLUE_START = {0, 0, 0};
@@ -30,7 +28,8 @@ public class AutoConstants {
     public static double[] BLUE_PICKUP_START = {0, 0, 0};
     public static double[] BLUE_PICKUP_END = {0, 0, 0};
     public static double[] BLUE_LEAVE = {0, 0, 0};
-    public static double BLUE_DRIVER_FORWARD_DEG = 0;
+    // "Adelante" del piloto para el TeleOp se calcula del heading de inicio y
+    // DriveConstants.startRotationDeg (flower lejos del piloto, torreta en home hacia las CELLS).
 
     // ---------- Posición aproximada de las CELLS (para apuntar antes de verlas) ----------
     /** true para usar las posiciones de abajo hasta que la cámara vea la CELL. {x, y} */

@@ -27,6 +27,7 @@ import org.firstinspires.ftc.teamcode.subsystems.Shooter;
 import org.firstinspires.ftc.teamcode.subsystems.Turret;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
 import org.firstinspires.ftc.teamcode.util.Alliance;
+import org.firstinspires.ftc.teamcode.util.MathUtil;
 import org.firstinspires.ftc.teamcode.util.PoseHistory;
 
 import java.util.List;
@@ -58,13 +59,20 @@ public class Robot {
     private final List<LynxModule> hubs;
     private ShotSolver.Solution solution = ShotSolver.Solution.invalid();
     private Vision.CellObservation observation;
+    /** Ángulo de torreta que pide la cámara en este ciclo (NaN si no ve la CELL objetivo). */
+    private double cameraTurretDeg = Double.NaN;
+    /** Adelanto del ángulo por disparar en movimiento (0 quieto o sin Pinpoint). */
+    private double moveLeadDeg;
+    /** La cámara ve la CELL objetivo en este ciclo. */
+    private boolean tagSeen;
     private final ElapsedTime loopTimer = new ElapsedTime();
+    private final ElapsedTime logTimer = new ElapsedTime();
     private double loopMs;
 
     /**
      * @param externalLocalizer el localizador del Follower de Pedro (autónomo), o null
      * @param useDrivetrain     false si Pedro maneja el chasis
-     * @param turretHintDeg     ángulo esperado de la torreta al encender (0 = en home)
+     * @param turretHintDeg     ángulo esperado de la torreta al encender (desde el frente; 90 = en home)
      */
     public Robot(HardwareMap hardwareMap, Alliance alliance, Localizer externalLocalizer,
                  boolean useDrivetrain, double turretHintDeg) {
@@ -96,7 +104,7 @@ public class Robot {
         localization.record(turret.angleDeg());
 
         Pose pose = localization.pose();
-        vision.update(Math.toDegrees(pose.heading()) + 90 + turret.angleDeg());
+        vision.update(Math.toDegrees(pose.heading()) + turret.angleDeg());
         observation = vision.observe(tracker.alliance());
         tracker.update(observation, localization, localization.omega(), turret.rateDegS());
         if (VisionConstants.USE_MEGATAG) applyMegaTag2();
@@ -104,8 +112,16 @@ public class Robot {
         if (localization.isAvailable()) {
             // Con Pinpoint: la CELL vista se guarda en el campo en cada foto y se apunta a ella
             // (permite disparar en movimiento y seguir apuntando si se pierden los tags)
+            solver.setTargetFace(tracker.targetFaceRad());
             solution = solver.solve(localization.pose(), localization.vx(), localization.vy(), localization.omega(),
                     tracker.target(), aim.shootOnMove(), aim.rpmTrim());
+            // Cuánto se adelanta el ángulo por disparar en movimiento (se suma al de la cámara)
+            moveLeadDeg = 0;
+            if (solution.valid && aim.shootOnMove()) {
+                ShotSolver.Solution still = solver.solve(localization.pose(), localization.vx(), localization.vy(),
+                        localization.omega(), tracker.target(), false, aim.rpmTrim());
+                if (still.valid) moveLeadDeg = MathUtil.wrap180(solution.turretDeg - still.turretDeg);
+            }
         } else {
             // Sin Pinpoint: directo con lo que ve la cámara
             Vision.CellObservation seen = observation;
@@ -113,12 +129,44 @@ public class Robot {
             PoseHistory.Sample atCapture = seen != null ? localization.at(seen.captureNanos) : null;
             double turretAtCapture = atCapture != null ? atCapture.turretDeg : turret.angleDeg();
             solution = solver.solveFromObservation(seen, turretAtCapture, aim.rpmTrim());
+            moveLeadDeg = 0;
         }
+        double fromCamera = cameraTurretDeg(pose);
+        tagSeen = !Double.isNaN(fromCamera);
+        if (tagSeen) fromCamera = MathUtil.wrap180(fromCamera + moveLeadDeg);
+        // Apuntado fusionado: con Pinpoint funcionando y la CELL ya ubicada, la torreta apunta a la
+        // memoria (que la cámara corrige en cada foto) y no directo a la cámara. Sin eso, cámara.
+        boolean fused = VisionConstants.FUSED_AIM && localization.isAvailable() && solution.valid;
+        cameraTurretDeg = fused ? Double.NaN : fromCamera;
+    }
+
+    /**
+     * Hacia dónde debe ver la torreta según la foto de la cámara (manda sobre la memoria del
+     * Pinpoint mientras se ve el tag). Ángulo de la torreta al tomar la foto + ángulo al tag en la
+     * foto + lo que giró el chasis desde la foto. NaN si no se ve la CELL.
+     */
+    private double cameraTurretDeg(Pose pose) {
+        Vision.CellObservation seen = observation;
+        if (seen == null) return Double.NaN;
+        if (tracker.override() != null && seen.cell != tracker.override()) return Double.NaN;
+        PoseHistory.Sample atCapture = localization.at(seen.captureNanos);
+        double turretAtCapture = atCapture != null ? atCapture.turretDeg : turret.angleDeg();
+        double toTagDeg = seen.hasRange && Math.hypot(seen.forwardIn, seen.leftIn) > 1
+                ? Math.toDegrees(Math.atan2(seen.leftIn, seen.forwardIn))
+                : seen.bearingDeg;
+        double chassisTurnDeg = 0;
+        if (localization.isAvailable() && atCapture != null) {
+            chassisTurnDeg = Math.toDegrees(MathUtil.wrapPi(atCapture.pose.heading() - pose.heading()));
+        }
+        return MathUtil.wrap180(turretAtCapture + toTagDeg + chassisTurnDeg);
     }
 
     /** Aplica las salidas de todos los subsistemas y revisa fallas. */
     public void writeOutputs() {
-        if (drivetrain != null) drivetrain.periodic();
+        if (drivetrain != null) {
+            drivetrain.periodic();
+            localization.setDriveCommand(drivetrain.commandMagnitude());
+        }
         intake.updateCurrent();
         intake.periodic();
         shooter.periodic();
@@ -128,11 +176,38 @@ public class Robot {
         loopMs = loopTimer.milliseconds();
         loopTimer.reset();
         diagnostics.update(this, loopMs);
+        logState();
+    }
+
+    /**
+     * Registro para diagnosticar después (robotControllerLog.txt, etiqueta "FurbyTurret"), 10 veces
+     * por segundo: ángulo y objetivo de la torreta, potencia, voltajes de los encoders, estado del
+     * apuntado, cámara, Pinpoint y duración del ciclo. Se baja con ADB aunque no haya internet.
+     */
+    private void logState() {
+        if (logTimer.milliseconds() < 100) return;
+        logTimer.reset();
+        Pose pose = localization.pose();
+        com.qualcomm.robotcore.util.RobotLog.ii("FurbyTurret", String.format(java.util.Locale.US,
+                "ang %.1f tgt %.1f rate %.0f pwr %.2f mode %s onT %b vL %.3f vR %.3f diff %.1f enc %s/%d | aim %s seen %b cam %.1f sol %b %.1f dist %.0f | "
+                        + "cell %s mem %s | ll %b %dms | pp %b frozen %b x %.1f y %.1f h %.1f | loop %.0fms"
+                        + " | shooter %.0f/%.0f -> %.0f/%.0f pwr %.2f/%.2f ready %b | bat %.2fV",
+                turret.angleDeg(), turret.targetDeg(), turret.rateDegS(), turret.appliedPower(), turret.mode(),
+                turret.isOnTarget(), turret.leftVoltage(), turret.rightVoltage(), turret.encoderDifference(),
+                turret.primaryName(), turret.encoderFailovers(),
+                aim.status(), tagSeen, cameraTurretDeg, solution.valid, solution.turretDeg, solution.distanceIn,
+                tracker.targetCell(), tracker.target() == null ? "-" : tracker.isFresh() ? "fresh" : "old",
+                vision.isConnected(), vision.timeSinceLastUpdateMs(),
+                localization.isAvailable(), localization.isFrozen(), pose.x(), pose.y(), Math.toDegrees(pose.heading()),
+                loopMs,
+                shooter.rpmLeft(), shooter.rpmRight(), shooter.targetLeft(), shooter.targetRight(),
+                shooter.powerLeft(), shooter.powerRight(), shooter.isReady(), battery.voltage()));
     }
 
     /** Apunta, prepara y dispara según lo que pide el OpMode. */
     public void updateAim(double manualTurret, boolean spinUp, boolean fire) {
-        aim.update(solution, observation, manualTurret, spinUp, fire);
+        double chassisRateDegS = localization.isAvailable() ? Math.toDegrees(localization.omega()) : 0;
+        aim.update(solution, observation, cameraTurretDeg, tagSeen, chassisRateDegS, manualTurret, spinUp, fire);
     }
 
     public ShotSolver.Solution solution() {
@@ -177,7 +252,7 @@ public class Robot {
         if (megaTag == null || vision.megaTagTagCount() < 1) return false;
         Position axis = megaTag.getPosition().toUnit(DistanceUnit.INCH);
         double cameraYawDeg = megaTag.getOrientation().getYaw(AngleUnit.DEGREES);
-        double heading = Math.toRadians(cameraYawDeg - 90 - turret.angleDeg());
+        double heading = Math.toRadians(cameraYawDeg - turret.angleDeg());
         double robotX = axis.x - (VisionConstants.TURRET_AXIS_FORWARD_IN * Math.cos(heading)
                 - VisionConstants.TURRET_AXIS_LEFT_IN * Math.sin(heading));
         double robotY = axis.y - (VisionConstants.TURRET_AXIS_FORWARD_IN * Math.sin(heading)
@@ -198,12 +273,15 @@ public class Robot {
         vision.stop();
     }
 
-    /** Pantalla corta para el piloto: solo fallas y el estado de cada cosa en una línea. */
+    /**
+     * Pantalla corta para el piloto: solo fallas CRÍTICAS (máximo 2) y el estado de cada cosa en
+     * una línea. Los avisos menores se ven con el touchpad (pantalla completa).
+     */
     public void addCompactTelemetry(Telemetry telemetry) {
         int shown = 0;
         for (ErrorDetectionSystem.Alert alert : diagnostics.alerts()) {
-            if (alert.severity == ErrorDetectionSystem.Severity.INFO || shown >= 3) continue;
-            telemetry.addLine((alert.severity == ErrorDetectionSystem.Severity.CRITICAL ? "!! " : "!  ") + alert.message);
+            if (alert.severity != ErrorDetectionSystem.Severity.CRITICAL || shown >= 2) continue;
+            telemetry.addLine("!! " + alert.message);
             shown++;
         }
         telemetry.addData("Torreta", turretStatus());
@@ -221,11 +299,25 @@ public class Robot {
         if (!turret.isAvailable()) return "FALTA HARDWARE";
         String target = tracker.target() == null ? (observation != null ? "viendo la CELL" : "sin objetivo")
                 : tracker.isFresh() ? "siguiendo la CELL" : "apuntando con odometría (no ve la CELL)";
-        if (turret.mode() == Turret.Mode.MANUAL) target = "manual (stick)";
+        if (turret.mode() == Turret.Mode.MANUAL) target = aim.isSearching() ? "buscando la CELL" : "manual";
         String warning = turret.isWrongDirection() ? "  (aviso: fue al revés)"
                 : turret.isStalled() ? "  (aviso: le cuesta avanzar)" : "";
         return String.format("%s  %.0f°%s%s", target, turret.angleDeg(),
                 turret.isOnTarget() ? "  EN OBJETIVO" : "", warning);
+    }
+
+    /**
+     * Desde qué lado ve el robot a la CELL objetivo (grados): 0 = de frente, positivo = el robot
+     * está a la DERECHA de la CELL (viéndola), negativo = a la izquierda. NaN si no se sabe.
+     */
+    public double cellViewDeg() {
+        double face = tracker.targetFaceRad();
+        com.pedropathing.math.Vector2D cell = tracker.target();
+        if (Double.isNaN(face) || cell == null) return Double.NaN;
+        com.pedropathing.math.Vector2D axis = TargetTracker.axisPosition(localization.pose());
+        double vx = axis.x() - cell.x(), vy = axis.y() - cell.y();
+        double nx = Math.cos(face), ny = Math.sin(face);
+        return Math.toDegrees(Math.atan2(nx * vy - ny * vx, nx * vx + ny * vy));
     }
 
     public void addTelemetry(Telemetry telemetry) {

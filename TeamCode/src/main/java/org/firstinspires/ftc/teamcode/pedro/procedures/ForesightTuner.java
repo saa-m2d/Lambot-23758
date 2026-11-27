@@ -142,12 +142,20 @@ public class ForesightTuner extends Procedure {
      * exception ending the procedure without a message.
      */
     private <T> T step(TuningOpMode<T> opMode) throws InterruptedException {
+        T result;
         try {
-            return runOpMode(opMode);
+            result = runOpMode(opMode);
         } catch (RuntimeException e) {
             abort(opMode.name + " failed: " + e.getMessage());
             throw e; // not reached: abort() throws
         }
+        // The list steps return an empty list when the OpMode is stopped before they finish; reading
+        // it then failed with just "Index: 0".
+        if (result == null || (result instanceof List && ((List<?>) result).isEmpty())) {
+            abort(opMode.name + " stopped before finishing: the OpMode was stopped (STOP, E-STOP, or the"
+                    + " robot lost power or connection). Charge the battery and run the tuner again.");
+        }
+        return result;
     }
 
     /**
@@ -631,6 +639,8 @@ class HeadingTuner extends TuningOpMode<Double> {
     private final List<Double> velocities = new ArrayList<>();
     private final ElapsedTime timer = new ElapsedTime();
     private boolean done = false;
+    /** Lecturas del Pinpoint que llegaron inválidas (se ignoran). */
+    private int badReadings = 0;
     private double lastTime = 0.0;
 
     public HeadingTuner(Function<HardwareMap, Localizer> localizerFunction, Function<HardwareMap, Drivetrain> drivetrainFunction) {
@@ -649,6 +659,7 @@ class HeadingTuner extends TuningOpMode<Double> {
 
         times.clear();
         velocities.clear();
+        badReadings = 0;
         done = false;
         vMax = 0;
         lastTime = 0.0;
@@ -670,12 +681,15 @@ class HeadingTuner extends TuningOpMode<Double> {
             localizer.update();
 
             if (!done) {
-                times.add(timer.seconds());
-
                 double turnVel = Math.abs(localizer.velocity().omega);
-                vMax = Math.max(vMax, turnVel / POWER);
-
-                velocities.add(turnVel);
+                // LamBot 2026-11-27: una lectura mala del Pinpoint (NaN/infinito) arruinaba todo el ajuste
+                if (Double.isFinite(turnVel)) {
+                    times.add(timer.seconds());
+                    vMax = Math.max(vMax, turnVel / POWER);
+                    velocities.add(turnVel);
+                } else {
+                    badReadings++;
+                }
 
                 if (timer.seconds() >= RUNTIME) {
                     done = true;
@@ -724,11 +738,25 @@ class HeadingTuner extends TuningOpMode<Double> {
                 y.toArray(new Double[0])
         );
         // With fewer than two samples between 10% and 80% the slope is NaN, which `== 0` let through.
-        if (x.size() < 2 || !Double.isFinite(linReg[1]) || linReg[1] >= 0) {
-            throw new IllegalArgumentException("Failed calibration: only " + x.size()
-                    + " samples while the robot sped up.");
+        if (x.size() >= 2 && Double.isFinite(linReg[1]) && linReg[1] < 0) {
+            this.tau = -1.0/linReg[1];
+            return;
         }
-        this.tau = -1.0/linReg[1];
+        // Respaldo (LamBot 2026-11-27): si el giro no sube como una curva limpia (batería baja,
+        // patinaje, lecturas con ruido), tau = tiempo hasta llegar al 63 % de la velocidad final.
+        double t63 = Double.NaN;
+        for (int i = 0; i < N; i++) {
+            if (velocities.get(i) / POWER >= 0.632 * K) {
+                t63 = times.get(i) - times.get(0);
+                break;
+            }
+        }
+        if (!Double.isFinite(t63) || t63 <= 0 || !Double.isFinite(K) || K <= 0) {
+            throw new IllegalArgumentException("Failed calibration: " + x.size()
+                    + " samples while the robot sped up, the 63% rise time was not found (K=" + K
+                    + ", " + badReadings + " lecturas inválidas del Pinpoint).");
+        }
+        this.tau = t63;
     }
 }
 

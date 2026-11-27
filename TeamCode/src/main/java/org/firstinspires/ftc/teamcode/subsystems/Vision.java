@@ -35,6 +35,11 @@ public class Vision implements Subsystem {
         public final int tagCount;
         /** Hora (System.nanoTime) en que se tomó la foto. */
         public final long captureNanos;
+        /**
+         * Hacia dónde mira la cara de los tags, en el marco de la torreta (grados, antihorario
+         * desde el frente de la torreta; 180 = mirando de frente a la cámara). NaN si no hay.
+         */
+        public double faceDeg = Double.NaN;
 
         CellObservation(Alliance.Cell cell, double forwardIn, double leftIn, double upIn, boolean hasRange,
                         double bearingDeg, int tagCount, long captureNanos) {
@@ -79,8 +84,8 @@ public class Vision implements Subsystem {
     /**
      * Manda a la Limelight hacia dónde mira la cámara (para MegaTag 2) y toma el último resultado.
      *
-     * @param cameraYawDeg heading de la cámara en el marco del campo (heading del robot + 90° +
-     *                     ángulo de la torreta)
+     * @param cameraYawDeg heading de la cámara en el marco del campo (heading del robot +
+     *                     ángulo de la torreta desde el frente)
      */
     public void update(double cameraYawDeg) {
         if (limelight == null) return;
@@ -119,17 +124,19 @@ public class Vision implements Subsystem {
 
         CellObservation best = null;
         for (Alliance.Cell cell : Alliance.Cell.values()) {
-            double sumF = 0, sumL = 0, sumU = 0, sumBearing = 0;
+            double sumF = 0, sumL = 0, sumU = 0, sumBearing = 0, sumYaw = 0;
             int count = 0, withRange = 0;
             for (LLResultTypes.FiducialResult tag : tags) {
                 if (alliance.cellOf(tag.getFiducialId()) != cell) continue;
                 count++;
                 sumBearing += -tag.getTargetXDegrees();   // tx positivo = a la derecha
-                double[] turretFrame = cameraToTurret(tag.getTargetPoseCameraSpace());
+                Pose3D cameraSpace = tag.getTargetPoseCameraSpace();
+                double[] turretFrame = cameraToTurret(cameraSpace);
                 if (turretFrame != null) {
                     sumF += turretFrame[0];
                     sumL += turretFrame[1];
                     sumU += turretFrame[2];
+                    sumYaw += cameraSpace.getOrientation().getYaw(AngleUnit.DEGREES);
                     withRange++;
                 }
             }
@@ -140,6 +147,7 @@ public class Vision implements Subsystem {
                     hasRange ? sumL / withRange : 0,
                     hasRange ? sumU / withRange : 0,
                     hasRange, sumBearing / count, count, resultCaptureNanos);
+            if (hasRange) observation.faceDeg = 180 + VisionConstants.FACE_YAW_SIGN * sumYaw / withRange;
             if (best == null || isHigher(observation, best)) best = observation;
         }
         return best;

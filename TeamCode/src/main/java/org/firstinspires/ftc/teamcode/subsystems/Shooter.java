@@ -53,9 +53,15 @@ public class Shooter implements Subsystem {
     }
 
     /** Lee la velocidad de los dos motores (datos del bulk read). */
+    /** RPM suavizadas, solo para decidir si el shooter está LISTO (la lectura cruda brinca ~43 RPM). */
+    private double smoothLeft, smoothRight;
+
     public void readSensors() {
         rpmLeft = left != null ? toRpm(left.getVelocity()) : 0;
         rpmRight = right != null ? toRpm(right.getVelocity()) : 0;
+        double a = ShooterConstants.READY_RPM_FILTER;
+        smoothLeft += a * (rpmLeft - smoothLeft);
+        smoothRight += a * (rpmRight - smoothRight);
     }
 
     private static double toRpm(double ticksPerSecond) {
@@ -105,8 +111,8 @@ public class Shooter implements Subsystem {
             powerRight = control(targetRight, rpmRight, compensation, integralRight,
                     ShooterConstants.KS_RIGHT, ShooterConstants.KV_RIGHT);
 
-            boolean within = Math.abs(targetLeft - rpmLeft) < ShooterConstants.READY_TOLERANCE_RPM
-                    && Math.abs(targetRight - rpmRight) < ShooterConstants.READY_TOLERANCE_RPM;
+            boolean within = Math.abs(targetLeft - smoothLeft) < ShooterConstants.READY_TOLERANCE_RPM
+                    && Math.abs(targetRight - smoothRight) < ShooterConstants.READY_TOLERANCE_RPM;
             if (!within) readyTimer.reset();
             ready = within && readyTimer.seconds() >= ShooterConstants.READY_TIME_S;
         }
@@ -145,6 +151,7 @@ public class Shooter implements Subsystem {
     public boolean isReady() {
         return ready;
     }
+
 
     public boolean isEnabled() { return enabled; }
     public double rpmLeft() { return rpmLeft; }

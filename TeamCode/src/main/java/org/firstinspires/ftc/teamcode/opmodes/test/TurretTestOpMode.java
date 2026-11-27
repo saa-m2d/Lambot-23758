@@ -39,7 +39,7 @@ import org.firstinspires.ftc.teamcode.config.TurretConfig;
  *
  * SEGURIDAD
  *   - Hasta presionar Start, la torreta solo se mueve ±30° alrededor de home.
- *   - Con el rango completo, se detiene 5° antes de cada límite (-40° y +360°).
+ *   - Con el rango completo, se detiene 5° antes de cada límite (-25° y +360° desde home).
  *   - Si con potencia positiva el ángulo baja (o al revés), la potencia se corta: alguna dirección
  *     está mal. Se libera al cambiar una dirección (X, Y, A o B) o con Back.
  *   - Cambiar una dirección vuelve a bloquear el rango completo.
@@ -76,8 +76,8 @@ public class TurretTestOpMode extends LinearOpMode {
     static final double STALL_SECONDS = 0.7;      // con potencia y sin moverse este tiempo -> aviso
     static final double STALL_DEG = 2;
     static final double DRIFT_DEG = 3;            // sin potencia y se movió esto -> aviso
-    static final double DETECT_POWER = 0.25;      // calibración automática: empujón de cada servo
-    static final double DETECT_SECONDS = 0.4;
+    static final double DETECT_POWER = 0.45;      // calibración automática: empujón de cada servo (0.25 no vencía la fricción con un solo servo, 2026-11-24)
+    static final double DETECT_SECONDS = 0.5;
     static final double DETECT_MIN_DEG = 3;
     static final double SWEEP_DEG = 200;          // más de 180° = una vuelta completa de servo
     static final double SWEEP_POWER = 0.35;
@@ -254,8 +254,8 @@ public class TurretTestOpMode extends LinearOpMode {
 
             // Stick a la derecha = horario = ángulo negativo
             double power = stickReleased ? 0 : -gamepad1.right_stick_x * MAX_TEST_POWER;
-            double low = confirmed ? TurretConfig.MIN_DEG + TurretConfig.LIMIT_MARGIN_DEG : -SAFE_RANGE_DEG;
-            double high = confirmed ? TurretConfig.MAX_DEG - TurretConfig.LIMIT_MARGIN_DEG : SAFE_RANGE_DEG;
+            double low = confirmed ? TurretConfig.MIN_FROM_HOME_DEG + TurretConfig.LIMIT_MARGIN_DEG : -SAFE_RANGE_DEG;
+            double high = confirmed ? TurretConfig.MAX_FROM_HOME_DEG - TurretConfig.LIMIT_MARGIN_DEG : SAFE_RANGE_DEG;
             boolean atLimit = (angle >= high && power > 0) || (angle <= low && power < 0);
             if (atLimit || fault) power = 0;
 
@@ -277,7 +277,7 @@ public class TurretTestOpMode extends LinearOpMode {
             // ---------- Telemetría ----------
             telemetry.addData("Empuja", drive.label);
             telemetry.addData("Rango", confirmed
-                    ? String.format("COMPLETO %.0f° a %.0f°", TurretConfig.MIN_DEG, TurretConfig.MAX_DEG)
+                    ? String.format("COMPLETO %.0f° a %.0f° desde home", TurretConfig.MIN_FROM_HOME_DEG, TurretConfig.MAX_FROM_HOME_DEG)
                     : String.format("SEGURO ±%.0f° (Start para desbloquear)", SAFE_RANGE_DEG));
             if (fault) {
                 telemetry.addLine("FALLA: la torreta se movió al revés de lo que se pidió. Potencia cortada.");
@@ -298,7 +298,8 @@ public class TurretTestOpMode extends LinearOpMode {
                 }
             }
             telemetry.addData("Potencia", "%.2f", power);
-            telemetry.addData("Ángulo torreta", "%.1f°  (encoder %s)", angle, primary.label);
+            telemetry.addData("Ángulo torreta", "%.1f° desde el frente  (%.1f° desde home, encoder %s)",
+                    angle + TurretConfig.HOME_DEG, angle, primary.label);
             if (encoderLeft != null) encoderLeft.addTelemetry(telemetry);
             if (encoderRight != null) encoderRight.addTelemetry(telemetry);
             telemetry.addData("Servos", "izq %s | der %s",
@@ -486,7 +487,7 @@ public class TurretTestOpMode extends LinearOpMode {
                 setPower(0);
                 return true;
             }
-            if (angle > SWEEP_DEG + 15 || angle < TurretConfig.MIN_DEG + TurretConfig.LIMIT_MARGIN_DEG) {
+            if (angle > SWEEP_DEG + 15 || angle < TurretConfig.MIN_FROM_HOME_DEG + TurretConfig.LIMIT_MARGIN_DEG) {
                 setPower(0);
                 telemetry.log().add("Barrido detenido: la torreta salió del rango esperado (%.0f°). ¿Respuesta al revés?", angle);
                 return false;

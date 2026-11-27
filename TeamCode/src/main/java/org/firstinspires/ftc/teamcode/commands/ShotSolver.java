@@ -97,6 +97,13 @@ public class ShotSolver {
      * @param shootOnMove compensar la velocidad del robot
      * @param rpmTrim     ajuste en vivo del operador (se suma a los dos motores)
      */
+    /** Hacia dónde mira la CELL objetivo (campo, radianes) o NaN; lo fija Robot antes de solve(). */
+    private double targetFaceRad = Double.NaN;
+
+    public void setTargetFace(double faceRad) {
+        targetFaceRad = faceRad;
+    }
+
     public Solution solve(Pose robot, double vx, double vy, double omega, Vector2D target,
                           boolean shootOnMove, double rpmTrim) {
         if (target == null || robot == null || !tablesValid()) return Solution.invalid();
@@ -137,11 +144,27 @@ public class ShotSolver {
         double normalX = -dy / distance, normalY = dx / distance;   // perpendicular a la izquierda
         dx += normalX * lateral;
         dy += normalY * lateral;
-        double bearing = Math.atan2(dy, dx);
         double rangeIn = Math.hypot(dx, dy) + VisionConstants.AIM_DISTANCE_OFFSET_IN;
+        // El ángulo apunta a un punto AIM_DEPTH_IN dentro de la CELL (detrás de la cara de los
+        // tags). La distancia para las RPM sigue siendo a los tags (así se calibró la tabla).
+        double bx = dx, by = dy;
+        if (!Double.isNaN(targetFaceRad) && VisionConstants.AIM_DEPTH_IN != 0) {
+            bx -= Math.cos(targetFaceRad) * VisionConstants.AIM_DEPTH_IN;
+            by -= Math.sin(targetFaceRad) * VisionConstants.AIM_DEPTH_IN;
+        }
+        double bearing = Math.atan2(by, bx);
+        // Más hacia el lado CONTRARIO de donde está el robot (no al centro de la CELL)
+        if (!Double.isNaN(targetFaceRad) && VisionConstants.AIM_SIDE_DEG != 0) {
+            double nx = Math.cos(targetFaceRad), ny = Math.sin(targetFaceRad);
+            double sideX = axisX - target.x(), sideY = axisY - target.y();
+            double viewDeg = Math.toDegrees(Math.atan2(nx * sideY - ny * sideX, nx * sideX + ny * sideY));   // + = robot a la derecha
+            double ramp = Math.min(1, Math.abs(viewDeg) / Math.max(1, VisionConstants.AIM_SIDE_FULL_VIEW_DEG));
+            // Robot a la derecha → apunta a la izquierda de la CELL (antihorario, +); a la izquierda → derecha (−)
+            bearing += Math.toRadians(Math.signum(viewDeg) * VisionConstants.AIM_SIDE_DEG * ramp);
+        }
 
-        // La torreta en home apunta a la izquierda (+90° respecto al frente del robot)
-        double turretDeg = MathUtil.wrap180(Math.toDegrees(bearing - headingLead) - 90);
+        // Ángulo de la torreta desde el frente del robot
+        double turretDeg = MathUtil.wrap180(Math.toDegrees(bearing - headingLead));
 
         // Qué tan rápido gira la línea al objetivo, menos lo que gira el chasis
         double distanceSquared = dx * dx + dy * dy;
